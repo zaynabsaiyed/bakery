@@ -166,6 +166,11 @@ nav .nav-faq:hover{text-decoration:underline;text-underline-offset:5px}
     <div id="selectionStep">
       <div id="items"></div>
       <label class="policy-agreement gluten-free-request" for="glutenFreeRequest"><input id="glutenFreeRequest" type="checkbox"><span>Make my order gluten-free<span class="small" style="display:block">No extra cost.</span><span class="small gluten-free-disclaimer" style="margin-top:10px">Your order will be made with gluten-free ingredients. I keep ingredients, equipment, and workspace completely separate. However, my home kitchen also handles gluten, so I cannot guarantee that your order will be completely free from cross-contamination.</span></span></label>
+      <div id="familyPromo" hidden style="border-top:1px solid var(--line);margin-top:18px;padding-top:4px">
+        <label for="promoCode">Promo code</label>
+        <div style="display:flex;gap:8px;align-items:center"><input id="promoCode" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-describedby="promoMessage"><button id="applyPromo" class="btn alt" type="button">Apply</button><button id="removePromo" class="mix-remove" type="button" hidden>Remove</button></div>
+        <p id="promoMessage" class="small" role="status" aria-live="polite"></p>
+      </div>
       <div class="total"><span>Total</span><span id="total">$0</span></div>
       <button class="btn order-next" id="orderNext" type="button">Continue</button>
     </div>
@@ -326,6 +331,7 @@ const $=id=>document.getElementById(id);
 const POLICY_VERSION="pickup-refunds-v2";
 const POLICY_TEXT="Each order is baked especially for you. All sales are final. Customer cancellations and missed pickups are non-refundable. If Good Flour Bakery is unable to fulfill your order, we will issue a full refund.";
 const qty={}; MENU.forEach(m=>qty[m.id]=m.bundles.map(()=>0));
+let familyPromoApplied=false,familyPromoAvailable=false;
 const PRIVATE_ORDER_TOKEN=new URLSearchParams(location.hash.slice(1)).get("privateOrder")||"";
 let pending=null,completed=false,isOpen=false,left=0,statusRequest=null,orderStage="selection";
 let productStock={},stockReady=false,restoredDraft=false,sharedCookieLeft=150;
@@ -355,6 +361,19 @@ const availableForFlavor=m=>isCookie(m)?Math.min(stockOf(m),Math.max(0,sharedCoo
 const remainingMixedCapacity=()=>Math.max(0,Math.min(sharedCookieLeft-reservedCookies(),MIX_FLAVORS.reduce((sum,m)=>sum+Math.max(0,Math.min(availableForFlavor(m),m.maxPerOrder)-baseUnits(m)),0)-mixedBoxes.reduce((sum,box)=>sum+box.size,0)));
 const totalItems=()=>MENU.reduce((sum,m)=>sum+baseUnits(m),0)+mixedBoxes.reduce((sum,box)=>sum+box.size,0);
 const unitsCap=()=>MENU.filter(m=>m.countsToCap).reduce((sum,m)=>sum+baseUnits(m),0)+mixedBoxes.reduce((sum,box)=>sum+box.size,0);
+function familyDiscount(){
+  if(!familyPromoApplied||!familyPromoAvailable)return 0;
+  const count=allocatedCookies();
+  const regular=MENU.filter(isCookie).reduce((sum,m)=>sum+qty[m.id].reduce((n,c,i)=>n+c*m.bundles[i][1],0),0)+mixedBoxes.reduce((sum,b)=>sum+MIX_BOX_PRICES[b.size],0);
+  return Math.max(0,regular-(count===1?4:count*3));
+}
+$("applyPromo").onclick=()=>{
+  const valid=familyPromoAvailable&&$("promoCode").value.trim().toUpperCase()==="AALEKAMRAN";
+  familyPromoApplied=valid;
+  $("promoMessage").textContent=valid?"Family pricing applied: 1 cookie for $4; 2 or more for $3 each.":"That promo code is not valid for this order.";
+  $("removePromo").hidden=!valid;render();
+};
+$("removePromo").onclick=()=>{familyPromoApplied=false;$("promoCode").value="";$("promoMessage").textContent="";$("removePromo").hidden=true;render();};
 function lineFor(m){let total=0,parts=[];
   qty[m.id].forEach((c,i)=>{if(c){total+=c*m.bundles[i][1];parts.push(c+" × "+bname(m,m.bundles[i][0]));}});
   return parts.length?{total,txt:parts.join(", ")}:null;}
@@ -630,6 +649,8 @@ function render(){let t=0,bd=[];
     t+=MIX_BOX_PRICES[box.size];
     bd.push("Cookie box "+(i+1)+" ("+box.size+"): "+(parts.join(", ")||"Choose flavors")+" = "+money(MIX_BOX_PRICES[box.size]));
   });
+  const discount=familyDiscount();
+  if(discount){t-=discount;bd.push("Immediate family discount = -"+money(discount));}
   renderMixedBoxes();
   renderSingleRows();
   $("total").textContent=money(t);$("breakdown").textContent="";
@@ -642,7 +663,7 @@ function saveDraft(){
   try{
     const contacts={name:$("name").value,phone:$("phone").value,email:$("email").value,notes:$("notes").value};
     localStorage.setItem(DRAFT_KEY,JSON.stringify({savedAt:Date.now(),week:currentSchedule&&currentSchedule.id,contacts,
-      qty,singles:singleRows,boxes:mixedBoxes,glutenFreeRequested:$("glutenFreeRequest").checked,stage:orderStage,pending}));
+      qty,singles:singleRows,boxes:mixedBoxes,familyPromoApplied,glutenFreeRequested:$("glutenFreeRequest").checked,stage:orderStage,pending}));
   }catch(err){} // Private browsing or blocked storage should not prevent ordering.
 }
 function clearDraft(){try{localStorage.removeItem(DRAFT_KEY);}catch(err){}}
@@ -655,6 +676,8 @@ function restoreDraft(){
     for(const id of ["name","phone","email","notes"])if(typeof saved.contacts?.[id]==="string")$(id).value=saved.contacts[id];
     $("glutenFreeRequest").checked=saved.glutenFreeRequested===true;
     const sameWeek=saved.week===currentSchedule.id;
+    familyPromoApplied=familyPromoAvailable&&saved.familyPromoApplied===true;
+    if(familyPromoApplied){$("promoCode").value="AALEKAMRAN";$("promoMessage").textContent="Family pricing applied: 1 cookie for $4; 2 or more for $3 each.";$("removePromo").hidden=false;}
     if(sameWeek||saved.pending){
       for(const m of MENU){
         const values=saved.qty?.[m.id];
@@ -728,6 +751,9 @@ function applyStatus(j){
   const calendar=j.privateOrder===true?j.schedule:getWeeklySchedule().vacationPaused?getWeeklySchedule():typeof j.schedule.windowOpen==="boolean"?j.schedule:getWeeklySchedule();
   Object.assign(CONFIG.orderInfo,j.orderInfo);updateSchedule({...j.schedule,windowOpen:calendar.windowOpen,opens:calendar.opens});
   productStock=j.products;stockReady=true;sharedCookieLeft=typeof j.sharedCookieLeft==="number"?Math.max(0,j.sharedCookieLeft):Math.min(150,j.left);left=j.left;isOpen=(j.privateOrder===true||CONFIG.ordersOpen)&&j.ordersOpen&&calendar.windowOpen&&left>0;
+  familyPromoAvailable=j.privateOrder===true&&j.familyPromoAvailable===true;
+  $("familyPromo").hidden=!familyPromoAvailable;
+  if(!familyPromoAvailable)familyPromoApplied=false;
   if(!restoredDraft){restoredDraft=true;restoreDraft();}
   $("submit").disabled=!isOpen;$("orderNext").disabled=!isOpen;
   if(pending && pending.pickupDate!==j.schedule.id)
@@ -863,6 +889,8 @@ function checkoutGroups(){
   if(singles.rows.length)groups.unshift(singles);
   mixedBoxes.forEach(box=>groups.push({label:"Box of "+box.size,total:MIX_BOX_PRICES[box.size],
     rows:MIX_FLAVORS.filter(m=>box.flavors[m.id]).map(m=>({label:m.name,value:"× "+box.flavors[m.id]}))}));
+  const discount=familyDiscount();
+  if(discount)groups.push({label:"Immediate family discount",total:-discount,rows:[]});
   return groups;
 }
 function showPaymentSummary(order){
@@ -904,7 +932,7 @@ $("submit").onclick=()=>{
     const limited=MENU.find(m=>units(m)>stockOf(m));
     if(limited)return e.textContent="Please reduce your "+limited.name+" quantity. Availability has changed.";
     if(!$("policyAgree").checked){$("policyError").textContent="Please agree to the pickup and refund policy before continuing.";return;}
-    pending={policyAccepted:true,policyVersion:POLICY_VERSION,id:genId(),name,phone,email,bd,t,cookies,summaryGroups:checkoutGroups(),selections:orderSelections(),boxes:mixedBoxes.map(box=>({size:box.size,flavors:{...box.flavors}})),glutenFreeRequested:$("glutenFreeRequest").checked,notes:[$("glutenFreeRequest").checked?"Gluten-free requested":"",$("notes").value.trim()].filter(Boolean).join("\n"),pickupDate:currentSchedule.id,orderInfo:{...CONFIG.orderInfo}};
+    pending={promoCode:familyPromoApplied?"AALEKAMRAN":"",policyAccepted:true,policyVersion:POLICY_VERSION,id:genId(),name,phone,email,bd,t,cookies,summaryGroups:checkoutGroups(),selections:orderSelections(),boxes:mixedBoxes.map(box=>({size:box.size,flavors:{...box.flavors}})),glutenFreeRequested:$("glutenFreeRequest").checked,notes:[$("glutenFreeRequest").checked?"Gluten-free requested":"",$("notes").value.trim()].filter(Boolean).join("\n"),pickupDate:currentSchedule.id,orderInfo:{...CONFIG.orderInfo}};
     showPaymentSummary(pending);$("pAmt").textContent=money(t);$("pTo").textContent=CONFIG.zelleTo;
     $("pErr").textContent="";$("zRef").value="";$("zName").value=name;
     setOrderStage("payment",true);saveDraft();
@@ -946,7 +974,7 @@ $("pSend").onclick=()=>{
   const o=pending;if(!o)return;
   const btn=$("pSend");btn.disabled=true;btn.textContent="Placing order...";
   const reset=()=>{btn.disabled=false;btn.textContent="I've sent my payment";};
-  const payload={privateToken:PRIVATE_ORDER_TOKEN,id:o.id,name:o.name,phone:o.phone,email:o.email,receiptRequested:!!o.email,items:o.bd.join(" | "),cookies:o.cookies,total:o.t,
+  const payload={promoCode:o.promoCode||"",privateToken:PRIVATE_ORDER_TOKEN,id:o.id,name:o.name,phone:o.phone,email:o.email,receiptRequested:!!o.email,items:o.bd.join(" | "),cookies:o.cookies,total:o.t,
     notes:o.notes,policyAccepted:o.policyAccepted,policyVersion:o.policyVersion,selections:o.selections,boxes:o.boxes,pickupDate:o.pickupDate,orderWindow:o.orderInfo["Order window"],
     pickupDetails:o.orderInfo["Pickup time"]+" · "+o.orderInfo["Pickup location"],
     zelleRef:ref.slice(0,60),zelleName:zn.slice(0,80)};
