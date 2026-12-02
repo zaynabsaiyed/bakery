@@ -965,7 +965,7 @@ document.addEventListener("keydown",event=>{if(event.key==="Escape"){closePolicy
 function badRef(r){
   const s=r.replace(/\s+/g,"").toLowerCase();
   if(s.length<6||s.length>30)return true;
-  if(!/\d/.test(s))return true;
+  // Bank confirmation codes can contain letters only.
   if(/^(.)\1+$/.test(s))return true;
   if("0123456789".includes(s)||"9876543210".includes(s))return true;
   if(["testtest","123456","1234567","12345678","000000","none","n/a","zelle","paid","confirmation"].includes(s))return true;
